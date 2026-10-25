@@ -1,5 +1,31 @@
 ## Changelog
 
+### 2.2.2 (2026-10-25)
+
+**Fixed**
+
+- On the `year` range, every completed month showed the counter value of the first day of the next
+  month instead of its own total. The card asked for daily buckets, which TimescaleDB aligns to UTC.
+  In any timezone east of UTC the bucket of the last day of a month runs past local midnight, so its
+  last value is already the one after the `utility_meter` reset. On top of that the card moved the
+  bucket of the 1st back into the previous month, overwriting the closing value with a near-zero
+  count. Only the month in progress was right.
+
+  Period meters (`monthly` / `yearly`) on the `year` and `years` ranges are now read as hourly
+  buckets. Hours line up with the local midnight reset, so the last value of every hour belongs to
+  the period it starts in, and those buckets are no longer shifted. Totals boxes and the grand total
+  follow automatically. This also fixes ratios such as a monthly COP, which had the same problem.
+
+- The `years` range returned nothing once a yearly sensor had more than about five weeks of history.
+  It queried raw minute rows, and the reader refuses a result above 50,000 rows. The hourly buckets
+  keep a full year under 9,000 rows per series.
+
+- Year buckets on the `years` range started at midnight UTC instead of local midnight. The first hour
+  of 1 January then fell into the previous year, where its fresh, near-zero count replaced the year
+  total. This would have shown up for the first time at the turn of the year.
+
+The `today`, `week` and `month` ranges are unchanged.
+
 ### 2.2.0 (2026-08-28)
 
 **Fixed**

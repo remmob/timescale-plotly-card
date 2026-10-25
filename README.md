@@ -123,6 +123,8 @@ If a series only sets `sensor_id` and its name ends in `_hourly`, the card will 
 
 These are meant to be `utility_meter` entities with `cycle: hourly` / `daily` / `monthly` / `yearly` on the same source.
 
+On the `year` and `years` ranges a `monthly` or `yearly` entity is read in hourly buckets and the bars are built in the browser's local time. Hours line up with the meter's reset at local midnight, so every month or year ends on its own closing value, and a full year stays well under the reader's 50,000-row limit.
+
 ---
 
 ## Configuration reference
@@ -184,7 +186,7 @@ Enable with `energy_mode: true` (or `time_mode: energy_calendar`). Ranges snap t
 
 > **Charting something that is not additive?** Set `energy_aggregate: last`.
 >
-> Without it the card infers the mode from `state_class`: `total_increasing` means a counter (take the bucket's end value), anything else is treated as a delta and **summed**. That is right for energy, and wrong for a ratio. A COP or EER template sensor carries no `state_class`, so it falls into the delta branch. On the `today` range each bucket holds a single reading, so summing it changes nothing and the chart looks fine — but the `years` range queries raw rows, and a year of minute readings summed turns an EER of 5 into 2752.
+> Without it the card infers the mode from `state_class`: `total_increasing` means a counter (take the bucket's end value), anything else is treated as a delta and **summed**. That is right for energy, and wrong for a ratio. A COP or EER template sensor carries no `state_class`, so it falls into the delta branch. On the `today` range each bucket holds a single reading, so summing it changes nothing and the chart looks fine — but on the `year` and `years` ranges a bucket holds hundreds or thousands of readings, and summing them turns an EER of 5 into a four-digit number.
 >
 > `last` takes the value at the end of the period, which is exactly what a running period ratio such as `sensor.yearly_eer_cooling` means. `avg` is the alternative if you want the mean over the bucket instead.
 
@@ -650,6 +652,9 @@ The prefilled minute table lags the continuous aggregate by a minute or two, so 
 
 ### A ratio explodes on the year or years range
 The card is summing it. Set `energy_aggregate: last` on that card or series — see [Energy calendar mode](#energy-calendar-mode). The give-away is that `today` looks right while the wider ranges do not: short buckets hold one reading each, so the sum equals it.
+
+### Past months are nearly empty on the year range, or years shows nothing
+Fixed in 2.2.2. Older versions read daily UTC buckets, so every completed month showed the first day of the next month, and the `years` range queried raw rows until the reader's row limit refused it. Update the card and bump the `hacstag` on the resource URL.
 
 ### An hourly ratio shows an absurd value
 Dividing two counters that both reset on the clock hour goes wrong when a cycle straddles the boundary: the tail of a run lands in the next period with almost no input energy against it. Guard the template that computes the ratio with a minimum energy per period and a plausible upper bound — this is not something the card can fix.

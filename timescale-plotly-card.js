@@ -32,7 +32,7 @@ function resolveEntityForRange(entityConfig, range) {
  * @license MIT
  */
 
-console.info('%c TIMESCALE-PLOTLY-CARD %c 2.1.2 ', 'color: white; background: #03a9f4; font-weight: bold;', 'color: #03a9f4; background: white; font-weight: bold;');
+console.info('%c TIMESCALE-PLOTLY-CARD %c 2.2.2 ', 'color: white; background: #03a9f4; font-weight: bold;', 'color: #03a9f4; background: white; font-weight: bold;');
 
 /**
  * TimescalePlotlyCard Web Component
@@ -45,7 +45,7 @@ console.info('%c TIMESCALE-PLOTLY-CARD %c 2.1.2 ', 'color: white; background: #0
  * 5. loadData() - Queries TimescaleDB via WebSocket and renders chart
  * 6. disconnectedCallback() - Cleanup when removed from DOM
  */
-const TSCARD_VERSION = '2026-03-01-43';
+const TSCARD_VERSION = '2026-10-25-44';
 const TSCARD_SYNC_EVENT = 'timescale-plotly-card-sync';
 
 /* Numbers follow the locale of whoever is looking at the card: 1.234,56 in most
@@ -1633,10 +1633,20 @@ class TimescalePlotlyCard extends HTMLElement {
                     && typeof entityObj.yearly === 'string'
                     && entityObj.yearly.trim() === entityId;
 
+                // Period meters (monthly/yearly) over a year or several years are
+                // read as hourly buckets. Hours line up with the local midnight
+                // reset, so the last value of every hour still belongs to the
+                // period it starts in. Daily UTC buckets straddled that reset, and
+                // raw minutes exceeded the reader's row limit.
+                const sensorLooksPeriod = /_(monthly|yearly)$/i.test(entityId);
+                const periodHourly = (selectedIsYear || selectedIsYears)
+                    && (resolvedFromMonthly || resolvedFromYearly || sensorLooksPeriod);
+
                 return {
                     ...entityObj,
                     sensor_id: entityId,
-                    _aggregate_boundary_shift: resolvedFromDaily || resolvedFromMonthly || resolvedFromYearly
+                    _aggregate_boundary_shift: resolvedFromDaily || resolvedFromMonthly || resolvedFromYearly,
+                    _period_hourly: periodHourly
                 };
             }).filter(Boolean);
 
@@ -1664,10 +1674,14 @@ class TimescalePlotlyCard extends HTMLElement {
                 const useDailyProjectionQuery = energyMode
                     && (selectedRange === 'week' || selectedRange === 'month')
                     && (series._aggregate_boundary_shift === true || sensorLooksDaily);
+                const usePeriodHourly = energyMode && series._period_hourly === true;
                 const useRawForYearly = energyMode
+                    && !usePeriodHourly
                     && selectedRange === 'years'
                     && (series._aggregate_boundary_shift === true || sensorLooksYearly);
-                const seriesDownsample = useRawForYearly
+                const seriesDownsample = usePeriodHourly
+                    ? 3600
+                    : useRawForYearly
                     ? 0
                     : useDailyProjectionQuery
                         ? Math.min(3600, Math.max(300, Number(downsample) || 900))
@@ -1683,7 +1697,7 @@ class TimescalePlotlyCard extends HTMLElement {
                 const seriesStateClass = String(this._hass?.states?.[series.sensor_id]?.attributes?.state_class || '').toLowerCase();
                 const inferredEnergySourceType = seriesStateClass === 'total_increasing' ? 'cumulative' : 'delta';
                 const energySourceType = String(series.energy_source_type || series.energy_source || this._config.energy_source_type || inferredEnergySourceType).toLowerCase();
-                if (useDailyProjectionQuery) {
+                if (useDailyProjectionQuery || usePeriodHourly) {
                     msgBase.downsample_method = 'last';
                 } else if (energyMode && energySourceType === 'cumulative') {
                     msgBase.downsample_method = 'last';
@@ -1846,18 +1860,21 @@ class TimescalePlotlyCard extends HTMLElement {
                         cursor.setMonth(cursor.getMonth() + 1);
                     }
                 } else {
+                    // Years start at local midnight, like the meters that reset
+                    // then. UTC boundaries put the first hour of 1 January in the
+                    // previous year, where its reset value replaced the year total.
                     let cursorYear = energyWindow.startTime.getFullYear();
-                    let cursorMs = Date.UTC(cursorYear, 0, 1, 0, 0, 0, 0);
+                    let cursorMs = new Date(cursorYear, 0, 1, 0, 0, 0, 0).getTime();
                     while (cursorMs <= endMs) {
                         const start = cursorMs;
                         if (start >= startMs) {
-                            const nextMs = Date.UTC(cursorYear + 1, 0, 1, 0, 0, 0, 0);
+                            const nextMs = new Date(cursorYear + 1, 0, 1, 0, 0, 0, 0).getTime();
                             bucketStarts.push(start);
                             bucketEnds.push(Math.min(endMs, nextMs - 1));
                             bucketFuture.push(start > nowMs);
                         }
                         cursorYear++;
-                        cursorMs = Date.UTC(cursorYear, 0, 1, 0, 0, 0, 0);
+                        cursorMs = new Date(cursorYear, 0, 1, 0, 0, 0, 0).getTime();
                     }
                 }
 
@@ -1870,7 +1887,7 @@ class TimescalePlotlyCard extends HTMLElement {
                     const d = new Date(ms);
                     dayKeyToIndex.set(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, idx);
                     monthKeyToIndex.set(`${d.getFullYear()}-${d.getMonth()}`, idx);
-                    yearKeyToIndex.set(`${d.getUTCFullYear()}`, idx);
+                    yearKeyToIndex.set(`${d.getFullYear()}`, idx);
                 });
 
                 const findBucketIndex = (timeMs) => {
@@ -1892,7 +1909,7 @@ class TimescalePlotlyCard extends HTMLElement {
                         return Number.isInteger(idx) ? idx : -1;
                     }
                     const d = new Date(timeMs);
-                    const idx = yearKeyToIndex.get(`${d.getUTCFullYear()}`);
+                    const idx = yearKeyToIndex.get(`${d.getFullYear()}`);
                     return Number.isInteger(idx) ? idx : -1;
                 };
 
@@ -1986,6 +2003,11 @@ class TimescalePlotlyCard extends HTMLElement {
                         const sensorIdText = String(sensorId || '').toLowerCase();
                         const isAggregateSensor = /(_daily|_monthly|_yearly)$/.test(sensorIdText) || seriesConfig._aggregate_boundary_shift === true;
                         if (!isAggregateSensor) return pointTimeMs;
+                        // Hourly buckets are labelled with their start, so they
+                        // already belong to the right period. Shifting the first
+                        // hours of a new period back would overwrite the closing
+                        // value of the previous one with the fresh, near-zero count.
+                        if (seriesConfig._period_hourly === true) return pointTimeMs;
 
                         const d = new Date(pointTimeMs);
                         const isOnHour = d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0;
