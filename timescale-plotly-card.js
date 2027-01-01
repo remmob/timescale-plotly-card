@@ -32,7 +32,7 @@ function resolveEntityForRange(entityConfig, range) {
  * @license MIT
  */
 
-console.info('%c TIMESCALE-PLOTLY-CARD %c 2.2.2 ', 'color: white; background: #03a9f4; font-weight: bold;', 'color: #03a9f4; background: white; font-weight: bold;');
+console.info('%c TIMESCALE-PLOTLY-CARD %c 2.2.3 ', 'color: white; background: #03a9f4; font-weight: bold;', 'color: #03a9f4; background: white; font-weight: bold;');
 
 /**
  * TimescalePlotlyCard Web Component
@@ -45,7 +45,7 @@ console.info('%c TIMESCALE-PLOTLY-CARD %c 2.2.2 ', 'color: white; background: #0
  * 5. loadData() - Queries TimescaleDB via WebSocket and renders chart
  * 6. disconnectedCallback() - Cleanup when removed from DOM
  */
-const TSCARD_VERSION = '2026-10-25-44';
+const TSCARD_VERSION = '2027-01-01-45';
 const TSCARD_SYNC_EVENT = 'timescale-plotly-card-sync';
 
 /* Numbers follow the locale of whoever is looking at the card: 1.234,56 in most
@@ -105,11 +105,14 @@ class TimescalePlotlyCard extends HTMLElement {
         const currentYear = now.getFullYear();
         const currentMonth = now.getMonth() + 1;
         const currentDay = now.getDate();
-        const currentWeek = this.getIsoWeekNumber(now);
         this._selectedYear = Number.isInteger(Number(config.energy_year)) ? Number(config.energy_year) : currentYear;
         this._selectedMonth = Number.isInteger(Number(config.energy_month)) ? Number(config.energy_month) : currentMonth;
         this._selectedDay = Number.isInteger(Number(config.energy_day)) ? Number(config.energy_day) : currentDay;
-        this._selectedWeek = Number.isInteger(Number(config.energy_week)) ? Number(config.energy_week) : currentWeek;
+        this._selectedWeek = Number.isInteger(Number(config.energy_week)) ? Number(config.energy_week) : this.getIsoWeekNumber(now);
+        // The ISO year the week belongs to. It can differ from the calendar year:
+        // 1 January 2027 falls in week 53 of 2026.
+        const hasFixedWeek = Number.isInteger(Number(config.energy_week)) || Number.isInteger(Number(config.energy_year));
+        this._selectedWeekYear = hasFixedWeek ? this._selectedYear : this.getIsoWeekYear(now);
         if (!this._syncInstanceId) {
             this._syncInstanceId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
         }
@@ -152,7 +155,8 @@ class TimescalePlotlyCard extends HTMLElement {
             selectedYear: Number.isInteger(Number(this._selectedYear)) ? Number(this._selectedYear) : null,
             selectedMonth: Number.isInteger(Number(this._selectedMonth)) ? Number(this._selectedMonth) : null,
             selectedDay: Number.isInteger(Number(this._selectedDay)) ? Number(this._selectedDay) : null,
-            selectedWeek: Number.isInteger(Number(this._selectedWeek)) ? Number(this._selectedWeek) : null
+            selectedWeek: Number.isInteger(Number(this._selectedWeek)) ? Number(this._selectedWeek) : null,
+            selectedWeekYear: Number.isInteger(Number(this._selectedWeekYear)) ? Number(this._selectedWeekYear) : null
         };
     }
 
@@ -221,6 +225,7 @@ class TimescalePlotlyCard extends HTMLElement {
         applyIntegerField('_selectedMonth', syncState.selectedMonth);
         applyIntegerField('_selectedDay', syncState.selectedDay);
         applyIntegerField('_selectedWeek', syncState.selectedWeek);
+        applyIntegerField('_selectedWeekYear', syncState.selectedWeekYear);
 
         if (changed) {
             this.render();
@@ -263,6 +268,54 @@ class TimescalePlotlyCard extends HTMLElement {
         date.setDate(date.getDate() + 4 - day);
         const yearStart = new Date(date.getFullYear(), 0, 1, 0, 0, 0, 0);
         return Math.ceil((((date - yearStart) / 86400000) + 1) / 7);
+    }
+
+    /**
+     * ISO year of a date: the year that holds the Thursday of its week
+     */
+    getIsoWeekYear(dateInput) {
+        const date = new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate(), 0, 0, 0, 0);
+        const day = date.getDay() || 7;
+        date.setDate(date.getDate() + 4 - day);
+        return date.getFullYear();
+    }
+
+    /**
+     * Every ISO week with at least one day in the given calendar year, up to now.
+     * The first and last entry can belong to the previous or next ISO year.
+     */
+    getWeeksOfYear(year, now) {
+        const yearEnd = new Date(year, 11, 31, 0, 0, 0, 0);
+        const last = yearEnd < now ? yearEnd : now;
+        const cursor = new Date(year, 0, 1, 0, 0, 0, 0);
+        cursor.setDate(cursor.getDate() - ((cursor.getDay() || 7) - 1));
+        const weeks = [];
+        while (cursor <= last) {
+            weeks.push({ year: this.getIsoWeekYear(cursor), week: this.getIsoWeekNumber(cursor) });
+            cursor.setDate(cursor.getDate() + 7);
+        }
+        return weeks;
+    }
+
+    /**
+     * Match the selected week to a week of the given calendar year. Falls back to
+     * the same number in that year, and then to the nearest earlier week.
+     */
+    resolveSelectedWeek(year, now) {
+        const weeks = this.getWeeksOfYear(year, now);
+        const week = Number(this._selectedWeek);
+        const weekYear = Number(this._selectedWeekYear);
+        const own = weeks.filter(w => w.year === year);
+        return weeks.find(w => w.week === week && w.year === weekYear)
+            || own.find(w => w.week === week)
+            || weeks.find(w => w.week === week)
+            || (week < 1 ? own[0] : own.filter(w => w.week < week).pop())
+            || weeks[weeks.length - 1];
+    }
+
+    setSelectedWeekFromDate(date) {
+        this._selectedWeek = this.getIsoWeekNumber(date);
+        this._selectedWeekYear = this.getIsoWeekYear(date);
     }
 
     getIsoWeekStart(year, week) {
@@ -540,8 +593,6 @@ class TimescalePlotlyCard extends HTMLElement {
         const selectedYear = Number.isInteger(selectedYearRaw) ? Math.max(yearFloor, Math.min(now.getFullYear(), selectedYearRaw)) : now.getFullYear();
         const selectedMonthRaw = Number(this._selectedMonth);
         const selectedMonth = Number.isInteger(selectedMonthRaw) ? Math.max(1, Math.min(12, selectedMonthRaw)) : (now.getMonth() + 1);
-        const selectedWeekRaw = Number(this._selectedWeek);
-        const selectedWeek = Number.isInteger(selectedWeekRaw) ? Math.max(1, Math.min(52, selectedWeekRaw)) : this.getIsoWeekNumber(now);
         const daysInSelectedMonth = new Date(selectedYear, selectedMonth, 0).getDate();
         const selectedDayRaw = Number(this._selectedDay);
         const currentDay = now.getDate();
@@ -549,7 +600,6 @@ class TimescalePlotlyCard extends HTMLElement {
             ? currentDay
             : daysInSelectedMonth;
         const selectedDay = Number.isInteger(selectedDayRaw) ? Math.max(1, Math.min(dayMax, selectedDayRaw)) : dayMax;
-        const nowWeek = this.getIsoWeekNumber(now);
 
         if (selectedRange === 'today') {
             const start = new Date(selectedYear, selectedMonth - 1, selectedDay, 0, 0, 0, 0);
@@ -566,12 +616,13 @@ class TimescalePlotlyCard extends HTMLElement {
         }
 
         if (selectedRange === 'week') {
-            const start = this.getIsoWeekStart(selectedYear, selectedWeek);
+            const selectedWeek = this.resolveSelectedWeek(selectedYear, now);
+            const start = this.getIsoWeekStart(selectedWeek.year, selectedWeek.week);
             const end = new Date(start.getTime() + (7 * dayMs) - 1);
             window.startTime = start;
             window.endTime = end;
             window.queryStart = new Date(start);
-            const isCurrentWeek = selectedYear === now.getFullYear() && selectedWeek === nowWeek;
+            const isCurrentWeek = selectedWeek.year === this.getIsoWeekYear(now) && selectedWeek.week === this.getIsoWeekNumber(now);
             window.queryEnd = new Date(isCurrentWeek ? Math.min(end.getTime(), now.getTime()) : end.getTime());
             window.bucketMode = 'day';
             window.queryDownsampleSeconds = 24 * 60 * 60;
@@ -694,7 +745,6 @@ class TimescalePlotlyCard extends HTMLElement {
         const currentYear = now.getFullYear();
         const currentMonth = now.getMonth() + 1;
         const currentDay = now.getDate();
-        const currentWeek = Math.min(52, this.getIsoWeekNumber(now));
         const yearStart = 2020;
         const yearValue = Number.isInteger(Number(this._selectedYear)) ? Math.max(yearStart, Math.min(currentYear, Number(this._selectedYear))) : currentYear;
         const monthMax = yearValue === currentYear ? currentMonth : 12;
@@ -703,8 +753,8 @@ class TimescalePlotlyCard extends HTMLElement {
             ? currentDay
             : new Date(yearValue, monthValue, 0).getDate();
         const dayValue = Number.isInteger(Number(this._selectedDay)) ? Math.max(1, Math.min(dayMax, Number(this._selectedDay))) : dayMax;
-        const weekMax = yearValue === currentYear ? currentWeek : 52;
-        const weekValue = Number.isInteger(Number(this._selectedWeek)) ? Math.max(1, Math.min(weekMax, Number(this._selectedWeek))) : weekMax;
+        const weeks = this.getWeeksOfYear(yearValue, now);
+        const weekValue = this.resolveSelectedWeek(yearValue, now);
 
         const yearOptions = Array.from({ length: currentYear - yearStart + 1 }, (_, i) => currentYear - i)
             .map(y => `<option value="${y}" ${y === yearValue ? 'selected' : ''}>${y}</option>`)
@@ -715,8 +765,12 @@ class TimescalePlotlyCard extends HTMLElement {
         const dayOptions = Array.from({ length: dayMax }, (_, i) => i + 1)
             .map(d => `<option value="${d}" ${d === dayValue ? 'selected' : ''}>${String(d).padStart(2, '0')}</option>`)
             .join('');
-        const weekOptions = Array.from({ length: weekMax }, (_, i) => i + 1)
-            .map(w => `<option value="${w}" ${w === weekValue ? 'selected' : ''}>${w}</option>`)
+        const weekOptions = weeks.map(w => {
+            // A number can occur twice in a calendar year (week 1 of 2025 and of 2026): add the year then.
+            const ambiguous = w.year !== yearValue && weeks.some(o => o !== w && o.week === w.week);
+            const selected = w.week === weekValue.week && w.year === weekValue.year;
+            return `<option value="${w.year}-${w.week}" ${selected ? 'selected' : ''}>${w.week}${ambiguous ? ` (${w.year})` : ''}</option>`;
+        })
             .join('');
 
         const timeControlsHTML = ranges.map(range => {
@@ -1209,14 +1263,13 @@ class TimescalePlotlyCard extends HTMLElement {
                 this._selectedYear = selected;
                 const now = new Date();
                 const monthMax = selected === now.getFullYear() ? now.getMonth() + 1 : 12;
-                const weekMax = selected === now.getFullYear() ? Math.min(52, this.getIsoWeekNumber(now)) : 52;
                 this._selectedMonth = Math.max(1, Math.min(monthMax, Number(this._selectedMonth) || monthMax));
                 const dayMax = (selected === now.getFullYear() && this._selectedMonth === (now.getMonth() + 1))
                     ? now.getDate()
                     : new Date(selected, this._selectedMonth, 0).getDate();
                 this._selectedDay = Math.max(1, Math.min(dayMax, Number(this._selectedDay) || dayMax));
                 const selectedDate = new Date(this._selectedYear, this._selectedMonth - 1, this._selectedDay, 0, 0, 0, 0);
-                this._selectedWeek = Math.max(1, Math.min(weekMax, this.getIsoWeekNumber(selectedDate)));
+                this.setSelectedWeekFromDate(selectedDate);
                 activateEnergyRange(this._selectedRange === 'years' ? 'years' : 'year');
                 this.render();
             });
@@ -1232,7 +1285,7 @@ class TimescalePlotlyCard extends HTMLElement {
                 if (!Number.isInteger(selected)) return;
                 this._selectedDay = selected;
                 const selectedDate = new Date(this._selectedYear, this._selectedMonth - 1, this._selectedDay, 0, 0, 0, 0);
-                this._selectedWeek = Math.min(52, this.getIsoWeekNumber(selectedDate));
+                this.setSelectedWeekFromDate(selectedDate);
                 activateEnergyRange('today');
                 this.render();
             });
@@ -1253,8 +1306,7 @@ class TimescalePlotlyCard extends HTMLElement {
                     : new Date(this._selectedYear, this._selectedMonth, 0).getDate();
                 this._selectedDay = Math.max(1, Math.min(dayMax, Number(this._selectedDay) || dayMax));
                 const selectedDate = new Date(this._selectedYear, this._selectedMonth - 1, this._selectedDay, 0, 0, 0, 0);
-                const monthWeek = Math.min(52, this.getIsoWeekNumber(selectedDate));
-                this._selectedWeek = monthWeek;
+                this.setSelectedWeekFromDate(selectedDate);
                 activateEnergyRange('month');
                 this.render();
             });
@@ -1266,13 +1318,17 @@ class TimescalePlotlyCard extends HTMLElement {
             weekSelect.addEventListener('focus', activateWeekRange);
             weekSelect.addEventListener('click', activateWeekRange);
             weekSelect.addEventListener('change', (e) => {
-                const selected = Number(e.target.value);
-                if (!Number.isInteger(selected)) return;
-                this._selectedWeek = selected;
-                const weekStart = this.getIsoWeekStart(this._selectedYear, this._selectedWeek);
-                this._selectedMonth = weekStart.getMonth() + 1;
-                this._selectedYear = weekStart.getFullYear();
-                this._selectedDay = weekStart.getDate();
+                const [weekYear, week] = String(e.target.value).split('-').map(Number);
+                if (!Number.isInteger(weekYear) || !Number.isInteger(week)) return;
+                this._selectedWeekYear = weekYear;
+                this._selectedWeek = week;
+                // Stay in the selected year when its first week starts in December.
+                const weekStart = this.getIsoWeekStart(weekYear, week);
+                const firstDay = new Date(this._selectedYear, 0, 1, 0, 0, 0, 0);
+                const day = weekStart < firstDay ? firstDay : weekStart;
+                this._selectedMonth = day.getMonth() + 1;
+                this._selectedYear = day.getFullYear();
+                this._selectedDay = day.getDate();
                 activateEnergyRange('week');
                 this.render();
             });

@@ -173,7 +173,7 @@ Enable with `energy_mode: true` (or `time_mode: energy_calendar`). Ranges snap t
 | `energy_year` | number | current | Initially selected year |
 | `energy_month` | number | current | Initially selected month |
 | `energy_day` | number | current | Initially selected day |
-| `energy_week` | number | current | Initially selected ISO week |
+| `energy_week` | number | current | Initially selected ISO week (1 to 53) |
 | `energy_week_start` | number | `1` | `0`=Sunday … `6`=Saturday |
 | `energy_years_count` | number | `8` | Number of years in the `years` range |
 | `energy_years_offset` | number | `0` | Shift the `years` window back |

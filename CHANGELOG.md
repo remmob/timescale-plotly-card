@@ -1,5 +1,17 @@
 ## Changelog
 
+### 2.2.3 (2027-01-01)
+
+**Fixed**
+
+- The week selector stopped at 52, so week 53 of a long year such as 2026 could not be selected.
+- Weeks around New Year were looked up in the wrong year. On 1 January 2027, which belongs to week 53
+  of 2026, the `week` range showed a week in December 2027. Picking week 1 of 2026, which starts on
+  29 December 2025, switched the card to 2025.
+
+The selector now lists every ISO week with a day in the selected year. If a number occurs twice, the
+week of the other year shows its year, for example `1 (2026)` at the end of 2025.
+
 ### 2.2.2 (2026-10-25)
 
 **Fixed**
